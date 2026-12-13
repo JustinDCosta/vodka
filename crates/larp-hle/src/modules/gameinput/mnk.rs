@@ -2207,6 +2207,12 @@ pub(super) struct Sample {
 
 /// The pad mouse and keyboard make now, `keys` the keyboard's held keys as
 /// the poll has them; `None` while off.
+/// The title is idle for frame generation: its window is not in front, or
+/// it is on the pause menu (the map still pans, so it is not idle).
+fn title_idle(in_front: bool, ui: UiMode) -> bool {
+    !in_front || ui == UiMode::Menu
+}
+
 pub(super) fn sample(keys: &[KeyState]) -> Option<Sample> {
     let b = load_bindings()?;
     let b = b.as_ref();
@@ -2216,9 +2222,10 @@ pub(super) fn sample(keys: &[KeyState]) -> Option<Sample> {
     let mut pid = 0;
     unsafe { wm::GetWindowThreadProcessId(hwnd, &mut pid) };
     // Frame generation stands aside on the pause menu and while unfocused.
-    larp_gpu::dlssfg::set_title_idle(
-        hwnd.is_null() || pid != std::process::id() || crate::mouselook::ui_mode() == UiMode::Menu,
-    );
+    larp_gpu::dlssfg::set_title_idle(title_idle(
+        !hwnd.is_null() && pid == std::process::id(),
+        crate::mouselook::ui_mode(),
+    ));
     if MENU_OPEN.load(Relaxed) || hwnd.is_null() || pid != std::process::id() {
         crate::mouselook::set_captured(hwnd, false);
         crate::mouselook::set_right_stick_override(false);
@@ -4392,5 +4399,26 @@ mod tests {
             .find(|(k, _)| *k == larp_core::pad::PadControl::A)
             .map(|(_, v)| v)
             .unwrap_or_default()
+    }
+
+    #[test]
+    fn title_idle_follows_pause_and_focus_into_frame_generation() {
+        let poll = |in_front, ui| {
+            larp_gpu::dlssfg::set_title_idle(title_idle(in_front, ui));
+            larp_gpu::dlssfg::title_idle()
+        };
+        // Playing in front: not idle.
+        assert!(!poll(true, UiMode::None));
+        // Entering the pause menu: idle.
+        assert!(poll(true, UiMode::Menu));
+        // Resuming play: not idle again.
+        assert!(!poll(true, UiMode::None));
+        // Losing focus, whatever the title shows: idle.
+        assert!(poll(false, UiMode::None));
+        assert!(poll(false, UiMode::Map));
+        // Focus back: not idle again.
+        assert!(!poll(true, UiMode::None));
+        // The map in front is play: frames are still generated there.
+        assert!(!poll(true, UiMode::Map));
     }
 }
